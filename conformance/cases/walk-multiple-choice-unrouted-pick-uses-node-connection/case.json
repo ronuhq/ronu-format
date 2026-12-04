@@ -1,0 +1,42 @@
+{
+  "id": "walk-multiple-choice-unrouted-pick-uses-node-connection",
+  "title": "A one-pick multipleChoice pick whose option has no connection leaves by the node's own connection",
+  "spec": [
+    "8",
+    "9.7"
+  ],
+  "gaps": [],
+  "level": 1,
+  "requires": [
+    "message",
+    "choice"
+  ],
+  "play": [
+    {
+      "at": "start"
+    },
+    {
+      "choose": "s"
+    },
+    {
+      "continue": true
+    }
+  ],
+  "expect": {
+    "trail": [
+      "q",
+      "after"
+    ],
+    "answers": {
+      "q": [
+        "s"
+      ]
+    },
+    "variables": {
+      "n": 3
+    },
+    "end": {
+      "reason": "end"
+    }
+  }
+}

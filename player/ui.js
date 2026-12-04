@@ -259,7 +259,6 @@ export class PlayerUI {
     this.footer.replaceChildren();
     if (view.kind !== 'node') return;
     const type = view.type;
-    if (type === 'choice') return;
     const cfg = view.config;
     // showContinueButton:false only hides the button when the node has another way out (G16).
     const hasOtherExit = Boolean(cfg.timer && cfg.timer.mode === 'countdown' && ['advance', 'route', 'end'].includes(cfg.timer.onExpire?.behavior)) || cfg.advanceOnAnswer === true;
@@ -502,20 +501,6 @@ export class PlayerUI {
     if (cfg.question) card.append(h('p.question', view.question));
   }
 
-  render_choice(view, card, _n, badge) {
-    card.append(this.heading(view, badge));
-    if (view.question) card.append(h('p.question', view.question));
-    const choices = Array.isArray(view.config.choices) ? view.config.choices : [];
-    const list = h('div.choices');
-    choices.forEach((c, i) => {
-      if (!c || typeof c !== 'object') return;
-      const id = c.id ?? c.text ?? String(i);
-      list.append(h('button.btn.btn-choice', { onclick: () => this.act(() => this.engine.choose(id)) }, this.engine.substitute(c.text ?? '')));
-    });
-    if (!choices.length) list.append(h('p.muted', 'This decision has no options.'));
-    card.append(list);
-  }
-
   render_textInput(view, card, _n, badge) {
     card.append(this.heading(view, badge));
     if (view.question) card.append(h('p.question', view.question));
@@ -544,6 +529,28 @@ export class PlayerUI {
       card.append(h('ul.picked', choices.filter((c) => ids.includes(c.id)).map((c) => h('li', this.engine.substitute(c.text ?? '')))));
       return;
     }
+    // The Choice drawn as buttons (section 9.7 optionStyle): asked for, or by
+    // default a one-pick decision that answers on the pick with no right
+    // answer and no pictures, which is how an old `choice` looked. A press
+    // answers and leaves by the option's own route.
+    const style = cfg.optionStyle;
+    const buttons = !view.nested && !multi && style !== 'cards'
+      && (style === 'buttons' || (cfg.advanceOnAnswer === true && !choices.some((c) => c && (c.correct === true || c.image))));
+    if (buttons) {
+      const row = h('div.choices');
+      choices.forEach((c, i) => {
+        if (!c || typeof c !== 'object') return;
+        const id = c.id ?? c.text ?? String(i);
+        row.append(h('button.btn.btn-choice', { onclick: () => this.act(() => this.engine.choose(id)) }, this.engine.substitute(c.text ?? '')));
+      });
+      if (!choices.length) row.append(h('p.muted', 'This decision has no options.'));
+      card.append(row);
+      return;
+    }
+    // After an answer that moves on by itself (advanceOnAnswer), Continue is
+    // pressed only if the learner is still on this node: pressing it again
+    // would skip the next screen.
+    const stillHere = () => !view.nested && !this.engine.ended && this.engine.currentNodeId === view.node.id;
     const list = h('div.options');
     choices.forEach((c, i) => {
       if (!c || typeof c !== 'object') return;
@@ -558,11 +565,11 @@ export class PlayerUI {
           picked.add(id);
         }
         local.picked = [...picked];
-        if (!multi && cfg.advanceOnAnswer) setTimeout(() => this.act(() => { this.engine.answerMultiple([...picked]); if (!view.nested && !this.engine.ended) this.engine.continue(); }), 300);
+        if (!multi && cfg.advanceOnAnswer) setTimeout(() => this.act(() => { this.engine.answerMultiple([...picked]); if (stillHere()) this.engine.continue(); }), 300);
       });
       list.append(h('label.option', input, h('span', this.engine.substitute(c.text ?? ''))));
     });
-    card.append(list, h('div.actions', h('button.btn.btn-primary', { onclick: () => this.act(() => { this.engine.answerMultiple([...picked]); if (!view.nested && !this.engine.ended && this.engine.canContinue()) this.engine.continue(); }) }, 'Submit')));
+    card.append(list, h('div.actions', h('button.btn.btn-primary', { onclick: () => this.act(() => { this.engine.answerMultiple([...picked]); if (stillHere() && this.engine.canContinue()) this.engine.continue(); }) }, 'Submit')));
   }
 
   render_ranking(view, card, _n, badge) {

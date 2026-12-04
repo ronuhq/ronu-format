@@ -72,7 +72,10 @@ export function buildStatements(events, manifest, opts = {}) {
         out.push(base(e, VERB.experienced, nodeObject(e.nodeId)));
         break;
       case 'answered': {
-        const result = { response: typeof e.response === 'string' ? e.response : JSON.stringify(e.response) };
+        // A list of choice ids is sent in xAPI's own choice pattern ("a[,]b"),
+        // so a one-pick Choice reads as its id; anything else as JSON.
+        const ids = Array.isArray(e.response) && e.response.every((x) => typeof x === 'string');
+        const result = { response: typeof e.response === 'string' ? e.response : ids ? e.response.join('[,]') : JSON.stringify(e.response) };
         if (typeof e.score === 'number') result.score = { raw: e.score, min: 0, max: 100, scaled: e.score / 100 };
         const ext = e.texts ? { [`${EXT}answer-labels`]: e.texts } : undefined;
         out.push(base(e, VERB.answered, objectFor(e), { result: ext ? { ...result, extensions: ext } : result }));

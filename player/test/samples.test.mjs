@@ -80,8 +80,7 @@ function autoAnswer(e, v) {
     return e.continue();
   }
   switch (v.type) {
-    case 'choice':
-      return e.choose(v.config.choices[0].id);
+    // An old `choice` / `router` plays as the Choice (multipleChoice, section 8).
     case 'scene':
       for (const hs of e.sceneHotspots(v.node)) {
         if (e.ended || e.currentNodeId !== v.node.id) break;
@@ -151,7 +150,7 @@ test('under-the-sink: scene discovery, choice actions, conversation fallback, le
   assert.equal(e.tapScene({ yaw: 1.25, pitch: 0 }), null, 'already found hotspots do not re-fire');
   assert.equal(byName(e).clues_found, 2);
   v = e.continue();
-  assert.equal(v.type, 'choice');
+  assert.equal(v.type, 'multipleChoice'); // an old `choice`, read as the Choice (section 8)
   v = e.choose('opt-reseat');
   assert.equal(byName(e).correct_fix, true);
   assert.equal(v.type, 'conversation');
@@ -214,7 +213,7 @@ test('fantasy-series-quiz: assessment types, placeholders, matching grade, compu
   assert.equal(e.responses['node-1780800771419'].response, 'Mistborn');
 });
 
-test('legacy-branching-sample: router and decisionPath types play as choice and condition', () => {
+test('legacy-branching-sample: router and decisionPath types play as the Choice (multipleChoice) and condition', () => {
   const { module } = loadSample('legacy-branching-sample');
   assert.ok(module.nodes.some((n) => n.type === 'router'));
   assert.ok(module.nodes.some((n) => n.type === 'decisionPath'));
@@ -224,7 +223,7 @@ test('legacy-branching-sample: router and decisionPath types play as choice and 
   e.answerText('great');
   v = e.continue();
   assert.equal(v.rawType, 'router');
-  assert.equal(v.type, 'choice');
+  assert.equal(v.type, 'multipleChoice'); // router and choice are the Choice (section 8)
   assert.equal(v.supported, true);
   v = e.choose('choice-1764599003178-0.5598983586206759');
   assert.equal(v.node.id, 'node-1764599039494');

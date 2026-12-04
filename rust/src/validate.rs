@@ -59,9 +59,11 @@ fn is_extension_type(t: &str) -> bool {
     ns_ok && name_ok
 }
 
+/// Spec section 8: legacy names read as the type they are now. `choice` and
+/// its older name `router` are the Choice node, `multipleChoice`.
 fn normalize_type(t: &str) -> &str {
     match t {
-        "router" => "choice",
+        "router" | "choice" => "multipleChoice",
         "decisionPath" => "condition",
         other => other,
     }
@@ -247,6 +249,9 @@ impl Validator {
             }
             if scope == Scope::Module && behavior == Some("advance") {
                 self.warn("timer/module-advance", "The module timer can't \"go to the next node\". Use route to a specific node or end the module instead", node_id);
+            }
+            if scope == Scope::Module && behavior == Some("pickRandom") {
+                self.warn("timer/module-pick-random", "The module timer can't pick an option at random: only a choice node's own timer can. It does nothing here", node_id);
             }
             if let Some(expire) = &timer.on_expire {
                 if let Some(actions) = &expire.actions {
@@ -497,23 +502,46 @@ pub fn validate_module(content: &Value) -> ValidationResult {
             }
         }
 
-        if ntype == "choice" || ntype == "multipleChoice" {
+        if ntype == "multipleChoice" {
+            // The Choice node (an old `choice` / `router` is read as it). One
+            // pick leaves by the picked option's `connection`, so each is an
+            // edge; with `allowMultiple` an option's `connection` is ignored.
+            let allow_multiple = cfg.and_then(|c| c.extra.get("allowMultiple")).and_then(Value::as_bool).unwrap_or(false);
             let choices: &[crate::types::Choice] = match cfg.and_then(|c| c.choices.as_ref()) {
                 Some(Choices::Structured(list)) => list,
                 _ => &[],
             };
             for choice in choices {
-                if ntype == "choice" {
-                    let what = format!("Choice \"{}\"", choice.text.as_deref().or(choice.id.as_deref()).unwrap_or(""));
+                let what = format!("Choice \"{}\"", choice.text.as_deref().or(choice.id.as_deref()).unwrap_or(""));
+                let routed = choice.connection.as_deref().filter(|s| !s.is_empty());
+                if allow_multiple {
+                    if routed.is_some() {
+                        v.warn("choice/route-ignored", format!("{what} leads somewhere, but the question allows several picks, so where it leads is ignored"), Some(&id));
+                    }
+                } else {
                     v.check_connection(node, choice.connection.as_deref(), &what);
                     v.add_edge(&id, choice.connection.as_deref());
                 }
-                let what = format!("Choice \"{}\"", choice.text.as_deref().or(choice.id.as_deref()).unwrap_or(""));
                 v.check_actions(node, choice.actions.as_ref(), &what);
             }
-            if ntype == "choice" && choices.is_empty() {
+            if choices.is_empty() {
                 let label = node_label(node);
                 v.warn("choice/empty", format!("Choice node \"{label}\" has no choices"), Some(&id));
+            }
+        }
+
+        // A countdown that picks for the learner needs one pick to make.
+        let pick_random = cfg
+            .and_then(|c| c.timer.as_ref())
+            .and_then(|t| t.on_expire.as_ref())
+            .and_then(|e| e.behavior.as_deref())
+            == Some("pickRandom");
+        if pick_random {
+            let one_pick = ntype == "multipleChoice"
+                && !cfg.and_then(|c| c.extra.get("allowMultiple")).and_then(Value::as_bool).unwrap_or(false);
+            if !one_pick {
+                let label = node_label(node);
+                v.warn("timer/pick-random-not-choice", format!("Node \"{label}\" timer picks an option at random when time runs out, but only a one-pick choice has an option to pick; it does nothing here"), Some(&id));
             }
         }
 

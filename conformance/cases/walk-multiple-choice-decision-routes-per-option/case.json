@@ -1,0 +1,42 @@
+{
+  "id": "walk-multiple-choice-decision-routes-per-option",
+  "title": "A one-pick multipleChoice (the Choice) leaves by the picked option's connection, else by its own",
+  "spec": [
+    "8",
+    "9.7"
+  ],
+  "gaps": [],
+  "level": 1,
+  "requires": [
+    "message",
+    "choice"
+  ],
+  "play": [
+    {
+      "at": "start"
+    },
+    {
+      "choose": "r"
+    },
+    {
+      "continue": true
+    }
+  ],
+  "expect": {
+    "trail": [
+      "q",
+      "right"
+    ],
+    "answers": {
+      "q": [
+        "r"
+      ]
+    },
+    "variables": {
+      "n": 2
+    },
+    "end": {
+      "reason": "end"
+    }
+  }
+}

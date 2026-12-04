@@ -94,7 +94,8 @@ test('answered nodes without a grade carry no score; unanswered nodes are absent
   e.continue();
   e.choose('c_yes');
   const body = buildRecordBody(e, { ...manifest, module: { ...manifest.module, versionId: 'v-1' } });
-  assert.deepEqual(body.responses, { q1: { answer: 'c_yes' } });
+  // A Choice records the list of chosen ids (section 9.7), an old `choice` included.
+  assert.deepEqual(body.responses, { q1: { answer: ['c_yes'] } });
   assert.equal(body.moduleId, 'v-1');
 });
 

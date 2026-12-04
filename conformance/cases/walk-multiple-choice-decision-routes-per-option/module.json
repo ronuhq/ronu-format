@@ -1,0 +1,88 @@
+{
+  "nodes": [
+    {
+      "id": "q",
+      "type": "multipleChoice",
+      "title": "Which way?",
+      "connection": "after",
+      "config": {
+        "isStart": true,
+        "title": "Which way?",
+        "question": "Which way?",
+        "advanceOnAnswer": true,
+        "choices": [
+          {
+            "id": "l",
+            "text": "Left",
+            "connection": "left",
+            "actions": [
+              {
+                "variableId": "n",
+                "operator": "set",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "id": "r",
+            "text": "Right",
+            "connection": "right",
+            "actions": [
+              {
+                "variableId": "n",
+                "operator": "set",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "id": "s",
+            "text": "Stay",
+            "actions": [
+              {
+                "variableId": "n",
+                "operator": "set",
+                "value": 3
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "left",
+      "type": "message",
+      "title": "Left",
+      "config": {
+        "title": "Left",
+        "content": "<p>You went left</p>"
+      }
+    },
+    {
+      "id": "right",
+      "type": "message",
+      "title": "Right",
+      "config": {
+        "title": "Right",
+        "content": "<p>You went right</p>"
+      }
+    },
+    {
+      "id": "after",
+      "type": "message",
+      "title": "After",
+      "config": {
+        "title": "After",
+        "content": "<p>You stayed</p>"
+      }
+    }
+  ],
+  "variables": [
+    {
+      "id": "n",
+      "name": "n",
+      "type": "number",
+      "initialValue": 0
+    }
+  ]
+}

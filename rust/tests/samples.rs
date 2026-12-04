@@ -513,3 +513,69 @@ fn extension_types_are_accepted_and_bare_unknowns_are_not() {
         assert!(sorted_codes(&r.errors).iter().any(|c| c == "node/unknown-type"), "{bad} must be unknown");
     }
 }
+
+// ── one Choice node: `choice` and `router` are `multipleChoice` (spec §8) ───
+
+fn decision(node_type: &str, extra_config: serde_json::Value) -> serde_json::Value {
+    let mut config = serde_json::json!({ "isStart": true, "question": "Which way?", "choices": [
+        { "id": "l", "text": "Left", "connection": "left" },
+        { "id": "r", "text": "Right", "connection": "right" } ] });
+    if let (Some(c), Some(e)) = (config.as_object_mut(), extra_config.as_object()) {
+        for (k, v) in e {
+            c.insert(k.clone(), v.clone());
+        }
+    }
+    serde_json::json!({
+        "nodes": [
+            { "id": "q", "type": node_type, "config": config },
+            { "id": "left", "type": "message", "config": { "title": "Left", "content": "You went left" } },
+            { "id": "right", "type": "message", "config": { "title": "Right", "content": "You went right" } }
+        ],
+        "variables": []
+    })
+}
+
+#[test]
+fn a_multiple_choice_options_are_edges() {
+    // Only an option leads to each ending: neither is unreachable.
+    let result = validate_json(decision("multipleChoice", serde_json::json!({ "advanceOnAnswer": true })));
+    assert!(result.valid, "{:?}", result.errors);
+    assert!(!codes(&result.warnings).contains(&"node/unreachable".to_string()), "{:?}", result.warnings);
+}
+
+#[test]
+fn an_old_choice_and_router_are_read_as_multiple_choice() {
+    for t in ["choice", "router"] {
+        let result = validate_json(decision(t, serde_json::json!({})));
+        assert!(result.valid, "{t}: {:?}", result.errors);
+        assert!(result.warnings.is_empty(), "{t}: {:?}", result.warnings);
+    }
+}
+
+#[test]
+fn a_dangling_option_route_is_caught_on_every_name() {
+    for t in ["choice", "router", "multipleChoice"] {
+        let mut m = decision(t, serde_json::json!({}));
+        m["nodes"][0]["config"]["choices"][0]["connection"] = serde_json::json!("nowhere");
+        let result = validate_json(m);
+        assert!(!result.valid, "{t}: a route to a missing node must be an error");
+    }
+}
+
+#[test]
+fn routes_on_a_pick_several_question_are_ignored_and_say_so() {
+    let result = validate_json(decision("multipleChoice", serde_json::json!({ "allowMultiple": true })));
+    let w = codes(&result.warnings);
+    assert!(w.contains(&"choice/route-ignored".to_string()), "{w:?}");
+}
+
+#[test]
+fn pick_random_needs_a_one_pick_choice() {
+    let timer = serde_json::json!({ "timer": { "mode": "countdown", "seconds": 10, "onExpire": { "behavior": "pickRandom" } } });
+    let ok = validate_json(decision("choice", timer.clone()));
+    assert!(!codes(&ok.warnings).contains(&"timer/pick-random-not-choice".to_string()), "{:?}", ok.warnings);
+    let mut several = timer.clone();
+    several["allowMultiple"] = serde_json::json!(true);
+    let multi = validate_json(decision("multipleChoice", several));
+    assert!(codes(&multi.warnings).contains(&"timer/pick-random-not-choice".to_string()), "{:?}", multi.warnings);
+}

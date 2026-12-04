@@ -1,8 +1,10 @@
 {
   "id": "walk-choice-records-id-and-routes",
-  "title": "A choice records the choice id (label kept for conditions), fires its actions, then follows its own connection",
+  "title": "A choice records the list of the chosen id (label kept for conditions), fires its actions, then follows its own connection",
   "spec": [
-    "7"
+    "7",
+    "8",
+    "9.7"
   ],
   "gaps": [
     "G19"
@@ -28,7 +30,9 @@
       "right"
     ],
     "answers": {
-      "q": "c2"
+      "q": [
+        "c2"
+      ]
     },
     "variables": {
       "n": 0
@@ -37,7 +41,9 @@
       {
         "type": "answered",
         "nodeId": "q",
-        "response": "c2",
+        "response": [
+          "c2"
+        ],
         "texts": [
           "Right"
         ]
