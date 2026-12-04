@@ -54,7 +54,7 @@ Steps, one per object, and the reference engine call each maps to:
 |---|---|
 | `{"at": "start"}` | start the module (`start()`) |
 | `{"continue": true}` | follow the default connection (`continue()`); a refused Continue is not an error, the play simply stays put |
-| `{"choose": "c1"}` | pick a choice by id on a `choice` node |
+| `{"choose": "c1"}` | pick one choice by id on a Choice (`multipleChoice`, or its legacy names `choice` / `router`) and leave by its route (`choose()`) |
 | `{"answerText": "hello"}` | answer a `textInput` |
 | `{"answerMultiple": ["a", "b"]}` | answer a `multipleChoice` with choice ids |
 | `{"answerRanking": ["b", "a"]}` | answer a `ranking` with item labels in order |
@@ -103,7 +103,7 @@ A case is skipped, not failed, when the player does not support something the ca
 - `level`: a level-1 player skips every level-2 case.
 - `requires`: a player declares the node types and feature tags it implements; a case that lists one it lacks is skipped.
 
-The feature tags beyond node types are: `triggers` (`onNodeEnter`, `onNodeExit`, `onTimerElapsed`), `timers` (node and module `TimerConfig`), `clock` (the harness can advance a synthetic clock, needed by every case that uses `elapse`), `computed` (computed variables), `placeholders` (`{name}` substitution, checked through `view`), `coercion` (the G27 rules for mismatched value types).
+The tag `choice` means a one-pick Choice played with `choose` steps: a `multipleChoice` with one pick, or one stored under its legacy names `choice` / `router` (spec section 8); `multipleChoice` means the whole node, pick several included. The feature tags beyond node types are: `triggers` (`onNodeEnter`, `onNodeExit`, `onTimerElapsed`), `timers` (node and module `TimerConfig`), `clock` (the harness can advance a synthetic clock, needed by every case that uses `elapse`), `computed` (computed variables), `placeholders` (`{name}` substitution, checked through `view`), `coercion` (the G27 rules for mismatched value types).
 
 The rule for claims: **a level-1 player must pass every level-1 case.** Skipping is for a harness limitation (no controllable clock, no way to read rendered text), and a conformance statement lists what was skipped and why. A player that skips a level-1 case because it does not implement a stable node type is not a level-1 player. A level-2 player passes every case for the provisional types it declares.
 
@@ -124,7 +124,7 @@ Against the tutorial player (`docs/examples/tiny-player.mjs`, a terminal program
 node conformance/run-tiny.mjs
 ```
 
-The tiny player implements the skeleton, `message`, `choice`, `condition` and `note`, variables and actions, and nothing else, so the runner plays only the cases whose `requires` stay inside that set. It is a black-box adapter: `choose` steps become the `ANSWERS` index list the player reads from its environment, and the end state it prints (the `name = value` lines and the pass line) is what gets compared, so it checks `variables` and `end.passed` and reports what it checked on each row. The point of running a second, independent implementation is to show the case files pin behaviour rather than one engine's habits.
+The tiny player implements the skeleton, `message`, the one-pick Choice (the `choice` tag), `condition` and `note`, variables and actions, and nothing else, so the runner plays only the cases whose `requires` stay inside that set. It is a black-box adapter: `choose` steps become the `ANSWERS` index list the player reads from its environment, and the end state it prints (the `name = value` lines and the pass line) is what gets compared, so it checks `variables` and `end.passed` and reports what it checked on each row. The point of running a second, independent implementation is to show the case files pin behaviour rather than one engine's habits.
 
 Against the reference validator (needs a Rust toolchain):
 

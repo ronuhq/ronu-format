@@ -129,3 +129,40 @@ test('warning window follows warnAtSeconds', () => {
   e.tick();
   assert.equal(e.view().timers.node.warning, true);
 });
+
+// Section 9.5 pickRandom: a countdown on a one-pick Choice (an old `choice`
+// read as it) answers one option, chosen at random, as if the learner had.
+test('pickRandom answers a one-pick Choice at random and leaves by that option', () => {
+  const now = fakeClock();
+  const timer = { mode: 'countdown', seconds: 5, onExpire: { behavior: 'pickRandom' } };
+  const module = mod({
+    variables: vars,
+    nodes: [
+      { id: 'q', type: 'choice', config: { isStart: true, timer, choices: [
+        { id: 'l', text: 'Left', connection: 'left' },
+        { id: 'r', text: 'Right', connection: 'right', actions: [{ variableId: 'n', operator: 'set', value: 2 }] },
+      ] } },
+      msg('left', null),
+      msg('right', null),
+    ],
+  });
+  const e = new Engine(module, { now, random: () => 0.9 });
+  e.start();
+  now.advance(5100);
+  e.tick();
+  assert.deepEqual(e.responses.q.response, ['r']);
+  assert.equal(val(e, 'n'), 2);
+  assert.equal(e.currentNodeId, 'right');
+});
+
+test('pickRandom does nothing on a pick-several question', () => {
+  const now = fakeClock();
+  const timer = { mode: 'countdown', seconds: 5, onExpire: { behavior: 'pickRandom' } };
+  const module = mod({ variables: vars, nodes: [{ id: 'q', type: 'multipleChoice', config: { isStart: true, timer, allowMultiple: true, choices: [{ id: 'a', text: 'A' }] } }] });
+  const e = new Engine(module, { now, random: () => 0 });
+  e.start();
+  now.advance(5100);
+  e.tick();
+  assert.equal(e.responses.q, undefined);
+  assert.equal(e.currentNodeId, 'q');
+});

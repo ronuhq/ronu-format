@@ -8,12 +8,37 @@
 import { evaluateFormula } from './formula.js';
 import { evaluateConditionConfig, compareCompletion } from './conditions.js';
 
-// Spec section 8: legacy node types readers must still accept.
-const LEGACY_TYPES = { router: 'choice', decisionPath: 'condition' };
+// Spec section 8: legacy node types readers must still accept. `choice`, and
+// its older name `router`, are the Choice node: `multipleChoice`.
+const LEGACY_TYPES = { router: 'multipleChoice', choice: 'multipleChoice', decisionPath: 'condition' };
+
+/**
+ * Spec section 8: an old `choice` / `router` node read as the Choice node. What
+ * made it a decision is filled in where the node does not set it: it answers on
+ * the pick (`advanceOnAnswer`) and a learner cannot leave without picking
+ * (`required`). Any other node is returned as is.
+ */
+export function readLegacyNode(node) {
+  if (!node || typeof node !== 'object' || (node.type !== 'choice' && node.type !== 'router')) return node;
+  const config = node.config && typeof node.config === 'object' ? node.config : {};
+  const read = {
+    ...node,
+    type: 'multipleChoice',
+    config: { ...config, advanceOnAnswer: config.advanceOnAnswer ?? true, required: config.required ?? true },
+  };
+  RAW_TYPES.set(read, node.type);
+  return read;
+}
+
+/** The type name a node was stored under, before section 8's renames. */
+const RAW_TYPES = new WeakMap();
+export function rawTypeOf(node) {
+  return RAW_TYPES.get(node) ?? node?.type;
+}
 
 // Spec section 7 tags.
 export const STABLE_TYPES = new Set([
-  'message', 'video', 'choice', 'textInput', 'multipleChoice', 'ranking',
+  'message', 'video', 'textInput', 'multipleChoice', 'ranking',
   'matching', 'rating', 'condition', 'note', 'scene',
 ]);
 export const PROVISIONAL_TYPES = new Set(['procedure', 'dragToTarget', 'conversation', 'code']);
@@ -101,6 +126,7 @@ export class Engine {
    * @param {object} module   parsed module.json
    * @param {object} [opts]
    * @param {() => number} [opts.now]   clock in ms (injectable for tests)
+   * @param {() => number} [opts.random] uniform [0, 1) source for a timer's pickRandom (injectable for tests)
    * @param {object} [opts.services]   { conversation: boolean }: a receiver is connected
    *   (docs/record-receiver.md section 4), so `conversation` nodes play live instead of falling back
    */
@@ -110,8 +136,9 @@ export class Engine {
     }
     this.module = module;
     this.now = opts.now ?? (() => Date.now());
+    this.random = opts.random ?? Math.random;
     this.services = { conversation: Boolean(opts.services?.conversation) };
-    this.nodes = module.nodes.filter((n) => n && typeof n === 'object');
+    this.nodes = module.nodes.filter((n) => n && typeof n === 'object').map(readLegacyNode);
     this.nodesById = new Map();
     for (const n of this.nodes) if (typeof n.id === 'string' && n.id !== '' && !this.nodesById.has(n.id)) this.nodesById.set(n.id, n);
     this.variableDefs = (Array.isArray(module.variables) ? module.variables : []).filter((v) => v && typeof v === 'object');
@@ -484,6 +511,7 @@ export class Engine {
       if (onExpire.behavior === 'advance') this.advance(node?.connection ?? null);
       else if (onExpire.behavior === 'route') this.advance(onExpire.targetNodeId || node?.connection || null);
       else if (onExpire.behavior === 'end') this.finish('timer');
+      else if (onExpire.behavior === 'pickRandom' && node) this.pickRandomOption(node);
       if (this.ended) return true;
     }
 
@@ -559,7 +587,33 @@ export class Engine {
       this.checkAbort();
       return;
     }
-    if (target.node.config?.advanceOnAnswer) this.advance(this.defaultTarget(target.node));
+    if (target.node.config?.advanceOnAnswer) this.advance(this.leaveTarget(target.node));
+  }
+
+  /**
+   * Where a learner leaves a node by answering or by Continue. A one-pick
+   * `multipleChoice` (the Choice) leaves along the picked choice's `connection`
+   * when it has one (section 9.7); everything else along the forward edge.
+   */
+  leaveTarget(node) {
+    if (normalizeType(node.type) === 'multipleChoice' && node.config?.allowMultiple !== true) {
+      const picked = this.responses[node.id]?.response;
+      if (Array.isArray(picked) && picked.length === 1) {
+        const choices = Array.isArray(node.config?.choices) ? node.config.choices : [];
+        const choice = choices.find((c) => c && c.id === picked[0]);
+        if (choice && typeof choice.connection === 'string' && choice.connection !== '') return choice.connection;
+      }
+    }
+    return this.defaultTarget(node);
+  }
+
+  /** A timer's `pickRandom` (section 9.5): one option of a one-pick choice, uniformly at random, answered as if chosen. */
+  pickRandomOption(node) {
+    if (normalizeType(node.type) !== 'multipleChoice' || node.config?.allowMultiple === true) return;
+    const choices = (Array.isArray(node.config?.choices) ? node.config.choices : []).filter((c) => c && c.id);
+    if (!choices.length) return;
+    const pick = choices[Math.min(choices.length - 1, Math.floor(this.random() * choices.length))];
+    this.choose(pick.id);
   }
 
   /** Default forward edge: the node's `connection` (config.connection as a legacy fallback, G17). */
@@ -583,7 +637,6 @@ export class Engine {
       }
       return true;
     }
-    if (type === 'choice') return false;
     // A live conversation must be ended (assessed) or given up on before the learner moves on.
     if (type === 'conversation') return !this.services.conversation || st.answered || st.fallback;
     if (type === 'procedure' || type === 'dragToTarget') return st.answered;
@@ -597,17 +650,22 @@ export class Engine {
   continue() {
     const node = this.requireNode();
     if (!this.canContinue()) return this.view();
-    this.advance(this.defaultTarget(node));
+    this.advance(this.leaveTarget(node));
     return this.view();
   }
 
-  /** choice: the branching primitive. */
+  /**
+   * The one-pick answer on a Choice (`multipleChoice`, or an old `choice` /
+   * `router` read as it): records the list of the one chosen id with its label,
+   * fires that choice's `actions[]`, and leaves along its `connection`, else the
+   * node's forward edge (section 9.7). A choice with no id is matched by text.
+   */
   choose(choiceId) {
-    const node = this.requireNode('choice');
+    const node = this.requireNode('multipleChoice');
     const choices = Array.isArray(node.config?.choices) ? node.config.choices : [];
     const choice = choices.find((c) => c && c.id === choiceId) ?? choices.find((c) => c && c.text === choiceId);
     if (!choice) throw new Error(`Unknown choice ${choiceId}`);
-    this.recordAnswer({ node, st: this.nodeState, scene: null, hotspot: null }, choice.id ?? choice.text, { texts: [choice.text ?? ''] });
+    this.recordAnswer({ node, st: this.nodeState, scene: null, hotspot: null }, [choice.id ?? choice.text], { texts: [choice.text ?? ''] });
     this.applyActions(choice.actions, `choice:${choice.id}`);
     this.advance(choice.connection || this.defaultTarget(node));
     return this.view();
@@ -784,6 +842,9 @@ export class Engine {
   hotspotInteraction(node, hotspot) {
     const it = hotspot?.interaction;
     if (!it || typeof it !== 'object') return null;
+    // An old `choice` / `router` names the routing form: it still never nests
+    // (G12), though at the top level it reads as the Choice (section 8).
+    if (it.type === 'choice' || it.type === 'router') return null;
     const type = normalizeType(it.type);
     if (!NESTABLE_TYPES.has(type)) return null; // routing and unknown types never nest (G12)
     const config = it.config && typeof it.config === 'object' ? it.config : {};
@@ -1070,7 +1131,7 @@ export class Engine {
       ...base,
       node,
       type,
-      rawType: node.type,
+      rawType: rawTypeOf(node),
       config: cfg,
       supported,
       services: { ...this.services },

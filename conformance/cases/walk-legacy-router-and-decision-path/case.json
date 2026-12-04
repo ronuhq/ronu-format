@@ -1,6 +1,6 @@
 {
   "id": "walk-legacy-router-and-decision-path",
-  "title": "Legacy router and decisionPath (stringified choices) play as choice and condition",
+  "title": "Legacy router and decisionPath (stringified choices) play as the Choice (multipleChoice) and condition",
   "spec": [
     "5.4",
     "8"

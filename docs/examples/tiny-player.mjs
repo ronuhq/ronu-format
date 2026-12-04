@@ -2,7 +2,7 @@
 // The smallest honest .ronu player: a terminal walk-through of a module.
 //
 // This is the code from docs/build-a-player.md. It implements the skeleton
-// (spec sections 2 to 6), the branching primitives (message, choice,
+// (spec sections 2 to 6), the branching primitives (message, the Choice,
 // condition), variables and actions, and the two evolution rules a player
 // must never break: unknown fields are ignored, unknown node types show a
 // placeholder and follow their connection. Everything else is left for you.
@@ -158,18 +158,24 @@ async function play(path, scripted) {
   while (current && guard++ < 500) {
     const cfg = current.config ?? {};
     let next = current.connection ?? cfg.connection ?? null;
-    // Legacy in, canonical out (spec section 8): old files say `router` and
-    // `decisionPath`; readers must treat them as `choice` and `condition`.
-    const type = { router: 'choice', decisionPath: 'condition' }[current.type] ?? current.type;
+    // Legacy in, canonical out (spec section 8): old files say `choice` or
+    // `router` for the Choice (`multipleChoice`) and `decisionPath` for `condition`.
+    const type = { choice: 'multipleChoice', router: 'multipleChoice', decisionPath: 'condition' }[current.type] ?? current.type;
     switch (type) {
       case 'message':
         console.log(`\n# ${fill(current.title, vars)}\n${fill(cfg.content ?? '', vars).replace(/<[^>]+>/g, '')}\n`);
         break;
-      case 'choice': {
+      case 'multipleChoice': {
+        // The Choice, played one pick at a time: the pick's own connection,
+        // else the node's (section 9.7). Pick several needs a real player.
         console.log(`\n? ${fill(cfg.question ?? current.title, vars)}`);
         (cfg.choices ?? []).forEach((c, i) => console.log(`  ${i + 1}. ${fill(c.text, vars)}`));
         const pick = (cfg.choices ?? [])[await ask('>', cfg.choices?.length ?? 1)];
-        if (pick) { answers.set(current.id, pick.text); applyActions(vars, pick.actions); next = pick.connection ?? next; }
+        if (pick) {
+          answers.set(current.id, pick.text);
+          applyActions(vars, pick.actions);
+          if (cfg.allowMultiple !== true && pick.connection) next = pick.connection;
+        }
         break;
       }
       case 'condition':

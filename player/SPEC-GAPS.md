@@ -66,7 +66,7 @@ Section numbers are the spec's after the renumbering of 12 September 2026 (the o
 
 **G18. `choice.choices[].condition`.** Resolved in spec section 9.7: ignored (see Still open).
 
-**G19. What a `choice` node records as its answer.** Resolved in spec section 9.7.
+**G19. What a `choice` node records as its answer.** Resolved in spec section 9.7. Revised when `choice` became a legacy name of `multipleChoice` (spec section 8): it records the list of the chosen id, and readers accept an old single id or label.
 
 **G20. `rating`.** Resolved in spec section 9.7.
 
@@ -149,7 +149,7 @@ Section numbers are the spec's after the renumbering of 12 September 2026 (the o
 Things the text could not make normative, and why.
 
 - **`hotspotVisibility: "hidden"` (G11).** A legacy scene-wide field on the platform that the spec never listed. Adopting it as a section 8 legacy form needs the platform to confirm its exact meaning (does it hide every hotspot, or only those without `hidden: false`?); until then the spec says the reference player ignores it, and a file that relies on it plays differently here than on the platform.
-- **`choices[].condition` on `choice` nodes (G18).** Listed in the catalogue with no definition, and unread by the platform viewer. The spec says players ignore it. It should either be defined by the platform or dropped from the catalogue table; dropping is additive-safe because nothing reads it, but is the platform's call.
+- **`choices[].condition` on Choice nodes (`multipleChoice`, and the legacy `choice`) (G18).** Listed in the catalogue with no definition, and unread by the platform viewer. The spec says players ignore it. It should either be defined by the platform or dropped from the catalogue table; dropping is additive-safe because nothing reads it, but is the platform's call.
 - **`rubric` versus `criteria` (G51).** A conversation node calls its rubric `rubric`; a hotspot character calls the same thing `criteria`. Unifying the name would be a rename, which the skeleton promise forbids; readers accept both and the contract sends `criteria`. It stays a documented inconsistency.
 - **Video triggers on embedded page players (G23, section 9.5).** `onVideoComplete` and `onVideoTimestamp` need playback events that a YouTube or Vimeo embed only exposes through host APIs. The spec can say they do not fire on the reference player's embed; it cannot require a second player to wire the host API, so a file whose variables depend on a page-hosted video will differ between players.
 - **Formula rounding in the reference player (G31).** The spec makes six-decimal rounding a MUST because the validator (`rust/src/formula.rs`) and the platform do it; `player/formula.js` does not round yet. That is a player follow-up, not a spec gap.

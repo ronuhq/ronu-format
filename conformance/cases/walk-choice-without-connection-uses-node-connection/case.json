@@ -31,7 +31,9 @@
       "n": 5
     },
     "answers": {
-      "q": "c1"
+      "q": [
+        "c1"
+      ]
     },
     "end": {
       "reason": "end"
