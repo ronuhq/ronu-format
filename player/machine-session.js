@@ -77,7 +77,18 @@ export function parsePackageConfig(input) {
       receiver = null;
     }
   }
-  return { version: CONTRACT_VERSION, receiver, key, moduleId: str(doc.moduleId), name: str(doc.name) ?? DEFAULT_PACKAGE_PLAYER_NAME };
+  const out = { version: CONTRACT_VERSION, receiver, key, moduleId: str(doc.moduleId), name: str(doc.name) ?? DEFAULT_PACKAGE_PLAYER_NAME };
+  // A hosted package names where the platform's own player is served
+  // (hosted-launch.js). Only with a key, and a broken address is dropped: the
+  // package then plays its bundled copy, as a connected package does.
+  if (key && str(doc.hosted)) {
+    try {
+      out.hosted = normalizeOrigin(doc.hosted);
+    } catch {
+      /* not an origin: no hosted player */
+    }
+  }
+  return out;
 }
 
 /**

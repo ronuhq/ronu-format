@@ -207,10 +207,54 @@ test('round trip, connected: package hello.ronu with --receiver --key, unzip, ro
 });
 
 test('parseArgs', () => {
-  assert.deepEqual(parseArgs(['a.ronu', '--title', 'T', '--out', 'o.zip', '--identifier', 'id']), { file: 'a.ronu', title: 'T', out: 'o.zip', identifier: 'id', receiver: null, key: null, connected: false, playerName: null });
-  assert.deepEqual(parseArgs(['a.ronu', '--receiver', 'https://r.test', '--key', 'k', '--player-name', 'Acme LMS player']), { file: 'a.ronu', title: null, out: null, identifier: null, receiver: 'https://r.test', key: 'k', connected: false, playerName: 'Acme LMS player' });
+  assert.deepEqual(parseArgs(['a.ronu', '--title', 'T', '--out', 'o.zip', '--identifier', 'id']), { file: 'a.ronu', title: 'T', out: 'o.zip', identifier: 'id', receiver: null, key: null, connected: false, playerName: null, hosted: null });
+  assert.deepEqual(parseArgs(['a.ronu', '--receiver', 'https://r.test', '--key', 'k', '--player-name', 'Acme LMS player']), { file: 'a.ronu', title: null, out: null, identifier: null, receiver: 'https://r.test', key: 'k', connected: false, playerName: 'Acme LMS player', hosted: null });
+  assert.equal(parseArgs(['a.ronu', '--receiver', 'https://r.test', '--key', 'k', '--hosted', 'https://ronunest.com']).hosted, 'https://ronunest.com');
   assert.equal(parseArgs(['a.ronu', '--connected']).connected, true);
   assert.throws(() => parseArgs(['--nope']), /unknown option/);
   assert.throws(() => parseArgs(['a', 'b']), /unexpected/);
   assert.throws(() => packageRonu(join(SAMPLES_DIR, 'hello-ronu', 'module.json')), /not a zip/);
+});
+
+// ---- the hosted package ------------------------------------------------------
+
+test('a hosted package: the launcher runs hosted-launch.js, the file names the hosted player, and the bundled player is still inside', () => {
+  const ronuBytes = new Uint8Array(readFileSync(HELLO));
+  const manifestJson = readFileSync(join(SAMPLES_DIR, 'hello-ronu', 'manifest.json'), 'utf8');
+  const built = buildPackageEntries({ ronuBytes, manifestJson, fileName: 'hello.ronu', readPlayerFile: () => new Uint8Array([1]), connected: { receiver: 'https://ronunest.com', key: 'rnp_k', hosted: 'ronunest.com' } });
+  assert.equal(built.hosted, true);
+  const config = JSON.parse(new TextDecoder().decode(built.entries[PACKAGE_CONFIG_FILE]));
+  assert.equal(config.hosted, 'https://ronunest.com', 'a bare host is taken as https');
+  assert.equal(parsePackageConfig(JSON.stringify(config)).hosted, 'https://ronunest.com', 'the launcher reads back what the packager wrote');
+  const launch = new TextDecoder().decode(built.entries['launch.html']);
+  assert.match(launch, /import \{ startHostedPackage \} from '\.\/player\/hosted-launch\.js'/);
+  assert.match(launch, /player\/index\.html\?ronu=\.\.\/module\.ronu&scorm=1&machine=1/, 'the back-up is the connected bundled player');
+  assert.ok(!/<iframe[^>]*\ssrc=/.test(launch), 'the frame starts empty: the launcher decides what goes in it');
+  for (const f of ['player/hosted-launch.js', 'player/hosted-bridge.js', 'player/index.html', 'module.ronu']) assert.ok(built.entries[f], `${f} is in the package`);
+  const xml = new TextDecoder().decode(built.entries['imsmanifest.xml']);
+  assert.ok(xml.includes('<file href="player/hosted-launch.js"/>'));
+});
+
+test('a hosted package needs a key and an https address', () => {
+  assert.throws(() => connectedOptions({ hosted: 'https://ronunest.com' }), /--receiver and --key are missing/);
+  assert.deepEqual(connectedOptions({ receiver: 'https://ronunest.com', key: 'rnp_k', hosted: 'https://ronunest.com' }), { receiver: 'https://ronunest.com', key: 'rnp_k', name: undefined, hosted: 'https://ronunest.com' });
+  assert.throws(() => buildPackageConfig({ receiver: 'https://r.test', key: 'k', moduleId: 'm', hosted: 'http://r.test' }), /hosted player address must be an https origin/);
+  assert.equal(parsePackageConfig(JSON.stringify({ version: 0, hosted: 'https://ronunest.com' })).hosted, undefined, 'no key, no hosted player');
+});
+
+// GUARDS the back-up promise (a self-contained package is what a customer
+// keeps if the platform is ever unreachable or the partnership ends): it
+// carries no key and no address of any platform, so there is nothing in it to
+// steal and nothing for it to call. Built from the real player files.
+test('a self-contained package carries no key, no package file and no launcher that calls a platform', () => {
+  const { zip } = packageRonu(HELLO);
+  const files = fflate.unzipSync(zip);
+  assert.equal(files[PACKAGE_CONFIG_FILE], undefined, 'no ronu-package.json');
+  const launch = new TextDecoder().decode(files['launch.html']);
+  assert.ok(!launch.includes('machine=1') && !launch.includes('hosted-launch') && !/<script/i.test(launch), 'the launcher only frames the bundled player');
+  for (const [name, bytes] of Object.entries(files)) {
+    if (!/\.(js|json|html|xml)$/.test(name)) continue;
+    const text = new TextDecoder().decode(bytes);
+    assert.ok(!/\brnp?_[A-Za-z0-9]{8,}/.test(text), `${name} holds nothing shaped like a RonuNest key`);
+  }
 });
