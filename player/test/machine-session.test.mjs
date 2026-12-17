@@ -261,32 +261,67 @@ test('connectedAs: the receiver\'s name, else the email, else what the LMS said,
 
 // ---- the end of a run ---------------------------------------------------------
 
-test('createEndSequence: the LMS report first, then exactly one automatic send, never again in the same launch', async () => {
+test('createEndSequence: connected, the send goes first and the LMS report carries the receiver\'s verdict; once per launch', async () => {
   const order = [];
+  const waiting = [];
   const seq = createEndSequence({
-    report: (view) => order.push(`lms:${view.id}`),
+    report: (view, how) => order.push(`lms:${view.id}:${how.source}${how.sent ? `:${how.sent.score}` : ''}`),
     canSend: () => true,
-    send: async () => { order.push('send'); return { score: 100 }; },
+    send: async () => { order.push('send'); return { passed: true, score: 50 }; },
+    onWaiting: (on) => waiting.push(on),
   });
   const p = seq.onEnd({ id: 1 });
-  assert.deepEqual(order, ['lms:1'], 'the report has run before the send is even scheduled');
-  assert.deepEqual(await p, { score: 100 });
-  assert.deepEqual(order, ['lms:1', 'send']);
+  assert.deepEqual(order, [], 'nothing is reported before the receiver has answered');
+  assert.equal(seq.waiting, true);
+  assert.deepEqual(await p, { passed: true, score: 50 });
+  assert.deepEqual(order, ['send', 'lms:1:receiver:50']);
+  assert.deepEqual(waiting, [true, false]);
   assert.equal(seq.started, true);
   // Play again reaches the end again: the LMS hook runs (it marks a practice run), the send does not.
   assert.equal(await seq.onEnd({ id: 2 }), null);
-  assert.deepEqual(order, ['lms:1', 'send', 'lms:2']);
-  assert.deepEqual(seq.result, { score: 100 });
+  assert.deepEqual(order, ['send', 'lms:1:receiver:50', 'lms:2:local']);
+  assert.deepEqual(seq.result, { passed: true, score: 50 });
 });
 
-test('createEndSequence: not connected means the report alone; a refused send or a throwing report never breaks the other', async () => {
+test('createEndSequence: not connected means the report alone, at once', async () => {
   const order = [];
-  const offline = createEndSequence({ report: () => order.push('lms'), canSend: () => false, send: async () => order.push('send') });
+  const offline = createEndSequence({ report: (v, how) => order.push(`lms:${how.source}`), canSend: () => false, send: async () => order.push('send') });
   assert.equal(await offline.onEnd({}), null);
-  assert.deepEqual(order, ['lms']);
+  assert.deepEqual(order, ['lms:local']);
   assert.equal(offline.started, false, 'a launch that connects later could still send');
-  const failing = createEndSequence({ report: () => { throw new Error('LMS threw'); }, canSend: () => true, send: async () => { throw new Error('receiver refused'); } });
+});
+
+test('createEndSequence: a refused send, a slow one, or a closing page still reports, once, without a verdict', async () => {
+  const refused = [];
+  const failing = createEndSequence({ report: (v, how) => { refused.push(how.source); throw new Error('LMS threw'); }, canSend: () => true, send: async () => { throw new Error('receiver refused'); } });
   assert.equal(await failing.onEnd({}), null);
+  assert.deepEqual(refused, ['unreached']);
   assert.equal(failing.started, true, 'one attempt, even a failed one; the end screen keeps the manual button');
-  assert.equal(await failing.onEnd({}), null);
+
+  const nothing = [];
+  const empty = createEndSequence({ report: (v, how) => nothing.push(how.source), canSend: () => true, send: async () => null });
+  assert.equal(await empty.onEnd({}), null);
+  assert.deepEqual(nothing, ['unreached'], 'a send that sent nothing is not a verdict');
+
+  const slow = [];
+  let release;
+  const late = createEndSequence({ report: (v, how) => slow.push(how.source), canSend: () => true, send: () => new Promise((r) => { release = r; }), timeoutMs: 10 });
+  assert.equal(await late.onEnd({}), null);
+  assert.deepEqual(slow, ['unreached'], 'the LMS does not wait past the timeout');
+  release({ passed: true, score: 100 });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(slow, ['unreached'], 'a late verdict never reports twice');
+
+  const closing = [];
+  let done;
+  const seq = createEndSequence({ report: (v, how) => closing.push(how.source), canSend: () => true, send: () => new Promise((r) => { done = r; }), timeoutMs: 5000 });
+  const p = seq.onEnd({});
+  await Promise.resolve();
+  await Promise.resolve();
+  seq.flush();
+  assert.deepEqual(closing, ['unreached'], 'a page that closes while the send is out reports at once');
+  assert.equal(seq.waiting, false);
+  done({ passed: true, score: 100 });
+  await p;
+  assert.deepEqual(closing, ['unreached']);
 });

@@ -858,17 +858,24 @@ export class PlayerUI {
   }
 
   renderEnd(view) {
-    const r = view.result ?? {};
+    // Whose verdict the heading shows: the receiver's once it has answered;
+    // none while it is awaited, or when only it could have marked the answers.
+    const sent = this.sender?.sent ?? null;
+    const own = this.scorm?.source !== 'unmarked' && !this.scorm?.waiting && !this.sending;
+    const r = sent ? { passed: sent.passed, score: sent.score } : own ? (view.result ?? {}) : {};
     const status = r.passed === true ? 'Passed' : r.passed === false ? 'Not passed' : 'Completed';
     const card = h('article.card.card-end', h('h2.card-title', status));
     if (view.error) card.append(h('p.note', view.error));
-    if (typeof r.score === 'number') {
+    if (sent) {
+      if (typeof r.score === 'number') card.append(h('p.score-big', `${r.score}%`));
+    } else if (typeof r.score === 'number') {
       // A variable rule on a number shows that number by name; otherwise the score is the average node score.
       const isVar = (r.rule?.mode ?? 'variable') === 'variable' && r.rule;
       const ruleVar = isVar ? view.variables.find((v) => v.id === r.rule.variableId) : null;
       card.append(h('p.score-big', ruleVar && typeof ruleVar.value === 'number' ? `${ruleVar.name}: ${ruleVar.value}` : `${r.score}%`));
     }
-    if (r.rule) card.append(h('p.muted', describeRule(r.rule, this.engine)));
+    const rule = view.result?.rule;
+    if (rule) card.append(h('p.muted', describeRule(rule, this.engine)));
     const vars = view.variables;
     if (vars.length) {
       card.append(h('h3.section-title', 'Variables'));
@@ -901,9 +908,14 @@ export class PlayerUI {
     if (!sc.active) return null;
     const box = h('div.send-block');
     const r = sc.recorded;
+    if (sc.waiting && !r) {
+      box.append(h('p.small.muted', `Waiting for ${this.receiver?.name ?? 'RonuNest'} to mark your answers before your LMS is told. Keep this page open.`));
+      return box;
+    }
     if (r) {
       const who = sc.studentName ? ` for ${sc.studentName}` : '';
       box.append(h('p.score', `Recorded in your LMS${who}: ${r.status}${typeof r.score === 'number' ? `, ${r.score}` : ''}.`));
+      if (sc.source === 'unmarked') box.append(h('p.small.muted', `This module's questions are marked by ${this.receiver?.name ?? 'RonuNest'}, which could not be reached, so your LMS has no score for this attempt.`));
       if (sc.replayed) box.append(h('p.small.muted', 'This run was practice. The LMS keeps the first outcome of this launch; relaunch the course from the LMS for a new attempt.'));
       else box.append(h('p.small.muted', 'Play again runs the module once more without changing what the LMS holds.'));
     } else box.append(h('p.error.small', 'The LMS did not accept the outcome. Your session record can still be downloaded.'));

@@ -22,7 +22,7 @@ import { PlayerUI, h } from './ui.js';
 import { sessionRecord } from './session.js';
 import { dbGet, dbPut } from './store.js';
 import { ReceiverController, receiverControl } from './receiver-ui.js';
-import { findApi, createScormSession, compactSuspendData, outcomeFor } from './scorm.js';
+import { findApi, createScormSession, compactSuspendData, lmsOutcome } from './scorm.js';
 import { machineConnect, learnerFromScorm, connectedAs, offlineNotice, createEndSequence } from './machine-session.js';
 import { recordModuleId } from './receiver.js';
 
@@ -48,6 +48,8 @@ const scorm = {
   studentName: null,
   recorded: null, // { status, score } once the outcome has gone to the LMS
   replayed: false, // Play again after the outcome was reported: practice only
+  waiting: false, // a connected launch: the report is waiting for the receiver's verdict
+  source: null, // where the recorded outcome came from: 'receiver' | 'local' | 'unmarked'
 };
 
 function scormNodeEntered(engine, view) {
@@ -55,18 +57,23 @@ function scormNodeEntered(engine, view) {
   scorm.session.progress({ nodeId: view.node.id, suspendData: compactSuspendData({ nodeId: view.node.id, trail: engine.trail, values: engine.values }) });
 }
 
-function scormEnded(view) {
+function scormEnded(view, how) {
   if (!scorm.session?.initialized) return;
   if (scorm.session.finished) {
     scorm.replayed = true;
     return;
   }
-  const recorded = scorm.session.finish(outcomeFor(view));
-  if (recorded) scorm.recorded = recorded;
+  const outcome = lmsOutcome(view, how, current ? current.engine.nodesById.values() : []);
+  const recorded = scorm.session.finish({ passed: outcome.passed, score: outcome.score });
+  if (recorded) {
+    scorm.recorded = recorded;
+    scorm.source = outcome.source;
+  }
 }
 
 if (scorm.session) {
   const leave = () => {
+    endSequence.flush(); // a report still waiting on the receiver goes now
     if (scorm.session.initialized && !scorm.session.finished) scorm.session.abandon();
   };
   window.addEventListener('pagehide', leave);
@@ -111,11 +118,18 @@ async function machineLaunch(bundle) {
   }
 }
 
-// The LMS report first, always; then, in a connected launch, one automatic send.
+// A connected launch sends the play-through first and reports the receiver's
+// verdict to the LMS; any other launch reports at once (machine-session.js).
 const endSequence = createEndSequence({
-  report: (view) => scormEnded(view),
+  report: (view, how) => {
+    scormEnded(view, how);
+    if (how?.source !== 'local') current?.ui.render(true);
+  },
   canSend: () => machine.status === 'connected' && receiver.connected,
   send: () => (current ? current.ui.autoSend() : null),
+  onWaiting: (on) => {
+    scorm.waiting = on;
+  },
 });
 
 // The one receiver connection (docs/record-receiver.md). Loaded before the

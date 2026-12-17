@@ -150,7 +150,7 @@ A self-contained package knows nothing about RonuNest until a learner signs in t
 | In the zip | player, `module.ronu`, `launch.html`, `imsmanifest.xml`, the XSDs | the same, plus `ronu-package.json` (`{version, receiver, key, moduleId, name}`); the launcher adds `&machine=1` |
 | At launch | plays at once | reads the file, fetches the receiver's discovery, posts `player_session` with `cmi.core.student_id` and `cmi.core.student_name`; the top bar says "connected as <name>" |
 | AI characters | fallback card, unless the learner connects through the popup | live, for the LMS's learner |
-| At the end | the LMS report | the LMS report first, then the play-through is sent to RonuNest by itself, once; the end screen shows both, with the certificate link |
+| At the end | the LMS report; a module with questions only a receiver marks reports "completed" with no score | the play-through is sent to RonuNest by itself, once, and the LMS is told RonuNest's verdict (within 20 seconds, else "completed" with no score for a module only RonuNest can mark); the end screen shows both, with the certificate link |
 | If RonuNest cannot be reached, or the key is refused | not applicable | one line on the end screen ("Could not connect to RonuNest: <why>. Playing offline."), the fallback cards, and the LMS report as usual; the popup connect is still offered |
 | Stored on the learner's browser | the popup connection, if they made one | nothing: the session lives in memory for that launch and there is no Disconnect |
 | Play again | practice for the LMS | practice for both; a second send is a manual button and makes a new attempt |

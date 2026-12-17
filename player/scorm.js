@@ -147,6 +147,50 @@ export function outcomeFor(view) {
   return { passed, score };
 }
 
+/**
+ * True when the module holds a question this player cannot mark: one that
+ * carries an answer key (in plain text or sealed) for a type 9.4 gives no
+ * grade. Only a receiver can say how the learner did on those, so the local
+ * outcome of such a module is not a verdict.
+ */
+export function hasReceiverMarkedQuestions(nodes) {
+  const keyed = (type, c) => {
+    if (!c || typeof c !== 'object') return false;
+    if (c.answerKeySeal && typeof c.answerKeySeal === 'object') return true;
+    if (Array.isArray(c.choices) && c.choices.some((ch) => ch && ch.correct === true)) return true;
+    if (c.textAnswerKey || c.sliderAnswerKey || c.markupAnswerKey) return true;
+    if (type === 'ranking' && c.rankingGraded === true) return true;
+    return false;
+  };
+  for (const n of nodes ?? []) {
+    if (!n || typeof n !== 'object') continue;
+    if (keyed(n.type, n.config)) return true;
+    const hotspots = Array.isArray(n.config?.hotspots) ? n.config.hotspots : [];
+    for (const hs of hotspots) if (hs?.interaction && keyed(hs.interaction.type, hs.interaction.config)) return true;
+  }
+  return false;
+}
+
+/** The LMS outcome from a receiver's verdict (`{passed, score}` of a sent record), in outcomeFor's shape. */
+export function outcomeFromReceiver(sent) {
+  const passed = sent?.passed === true ? true : sent?.passed === false ? false : null;
+  let score = typeof sent?.score === 'number' && Number.isFinite(sent.score) ? sent.score : passed !== null ? (passed ? 100 : 0) : null;
+  if (score !== null) score = Math.max(0, Math.min(100, Math.round(score)));
+  return { passed, score };
+}
+
+/**
+ * The outcome the LMS gets at the end of a run.
+ *   - the receiver answered (`how.source` "receiver"): its verdict;
+ *   - otherwise the local outcome, unless the module holds questions only a
+ *     receiver marks: then "completed" with no score, never a made-up fail.
+ */
+export function lmsOutcome(view, how, nodes) {
+  if (how?.source === 'receiver' && how.sent) return { ...outcomeFromReceiver(how.sent), source: 'receiver' };
+  if (hasReceiverMarkedQuestions(nodes)) return { passed: null, score: null, source: 'unmarked' };
+  return { ...outcomeFor(view), source: 'local' };
+}
+
 export function statusFor(passed) {
   return passed === true ? 'passed' : passed === false ? 'failed' : 'completed';
 }

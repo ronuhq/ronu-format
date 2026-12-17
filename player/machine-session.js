@@ -287,16 +287,41 @@ export function offlineNotice(error, receiverName = 'RonuNest') {
 // ---- the end of a connected run ------------------------------------------------
 
 /**
- * What happens when the end screen first renders in a connected launch: the
- * LMS report first, always, then one automatic send. The send is deferred a
- * tick so the report and the render that triggered it complete before any
- * network call; an LMS never waits on the receiver. Once per launch: Play
- * again is a practice run for the LMS and stays a manual send for the
- * receiver.
+ * What happens when the end screen first renders.
+ *
+ * Not connected: the LMS report alone, at once (`how.source` is "local").
+ *
+ * Connected: the play-through is sent first and the LMS report WAITS for the
+ * receiver's verdict (`how.source` "receiver", with what was sent), because a
+ * receiver marks questions this player cannot (9.4: a Choice has no grade in
+ * this format), so the local outcome of a quiz is not the learner's result.
+ * When the send fails, or takes longer than `timeoutMs`, the report still
+ * goes (`how.source` "unreached"): an LMS is never left without one. `flush`
+ * does the same at once, for a page that is closing while the send is out.
+ *
+ * Once per launch: Play again is a practice run for the LMS and stays a
+ * manual send for the receiver.
  */
-export function createEndSequence({ report = () => {}, canSend = () => false, send = async () => null } = {}) {
+export function createEndSequence({ report = () => {}, canSend = () => false, send = async () => null, timeoutMs = 20000, onWaiting = () => {} } = {}) {
   let started = false;
   let result = null;
+  let waitingView = null; // the end view whose report is waiting on the send
+  const tell = (view, how) => {
+    try {
+      report(view, how);
+    } catch (e) {
+      console.warn('LMS report failed', e);
+    }
+  };
+  const settle = (how) => {
+    if (waitingView === null) return;
+    const view = waitingView;
+    waitingView = null;
+    tell(view, how);
+    try {
+      onWaiting(false);
+    } catch { /* the notice is optional */ }
+  };
   return {
     get started() {
       return started;
@@ -304,20 +329,43 @@ export function createEndSequence({ report = () => {}, canSend = () => false, se
     get result() {
       return result;
     },
+    get waiting() {
+      return waitingView !== null;
+    },
+    /** The page is going away: report now, without the verdict, if a report is still waiting. */
+    flush() {
+      settle({ source: 'unreached' });
+    },
     async onEnd(view) {
-      try {
-        report(view);
-      } catch (e) {
-        console.warn('LMS report failed', e);
+      if (waitingView !== null) return null; // a second end while the first is still out: nothing to add
+      if (started || !canSend()) {
+        tell(view, { source: 'local' });
+        return null;
       }
-      if (started || !canSend()) return null;
       started = true;
-      await Promise.resolve();
+      waitingView = view;
       try {
-        result = await send();
+        onWaiting(true);
+      } catch { /* the notice is optional */ }
+      await Promise.resolve();
+      let timer = null;
+      const timeout = new Promise((resolve) => {
+        timer = setTimeout(() => resolve(undefined), timeoutMs);
+      });
+      let sent = null;
+      try {
+        sent = await Promise.race([Promise.resolve().then(send), timeout]);
       } catch (e) {
-        result = null;
+        sent = null;
       }
+      clearTimeout(timer);
+      // Late (after the timeout or a flush) the verdict still shows on the end screen; the LMS already has its report.
+      if (sent === undefined) {
+        settle({ source: 'unreached' });
+        return null;
+      }
+      result = sent ?? null;
+      settle(result ? { source: 'receiver', sent: result } : { source: 'unreached' });
       return result;
     },
   };
