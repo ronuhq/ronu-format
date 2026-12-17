@@ -8,11 +8,16 @@
 // connected package that also carries `ronu-package.json` with a customer
 // key (docs/record-receiver.md section 7) and whose launcher asks the player
 // for a machine launch.
+//
+// A connected package can also be hosted: its launcher tries the platform's
+// own player first and keeps the bundled one as the back-up
+// (player/hosted-launch.js).
 
 /** The player runtime a package carries: the page, the modules, the styles, the vendored unzip and the icons. Never tests, tools, the service worker or the PWA manifest. */
 export const PLAYER_FILES = [
   'index.html', 'app.css', 'app.js', 'ui.js', 'engine.js', 'conditions.js', 'formula.js', 'bundle.js', 'session.js',
   'receiver.js', 'receiver-ui.js', 'conversation.js', 'machine-session.js', 'store.js', 'scorm.js', 'pano.js', 'sanitize.js',
+  'hosted-launch.js', 'hosted-bridge.js',
   'vendor/fflate.js', 'vendor/LICENSE-fflate', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
 
@@ -88,9 +93,10 @@ ${fileLines}
  * exit handling and reloads on that href), while the player, one same-origin
  * frame down, still reaches the LMS API by walking `parent`.
  */
-export function buildLaunchHtml({ title, playerPath = 'player/index.html', modulePath = MODULE_FILE, machine = false }) {
+export function buildLaunchHtml({ title, playerPath = 'player/index.html', modulePath = MODULE_FILE, machine = false, hosted = false }) {
   // From player/, the module sits one directory up. A connected package asks for the machine launch as well.
   const src = `${playerPath}?ronu=../${modulePath}&scorm=1${machine ? '&machine=1' : ''}`;
+  if (hosted) return buildHostedLaunchHtml({ title, bundledSrc: src });
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -108,6 +114,55 @@ export function buildLaunchHtml({ title, playerPath = 'player/index.html', modul
 </body>
 </html>
 `;
+}
+
+/**
+ * The hosted launcher: the same page, but the frame starts empty and
+ * player/hosted-launch.js decides what goes in it. It tries the platform's
+ * own player first and loads the bundled one (`bundledSrc`) if that cannot
+ * start. The microphone is allowed through so a hosted voice conversation
+ * can ask for it; the browser still asks the learner.
+ */
+function buildHostedLaunchHtml({ title, bundledSrc }) {
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>${escapeHtml(title)}</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #1f2733; }
+    iframe { display: block; border: 0; width: 100%; height: 100%; }
+  </style>
+</head>
+<body>
+  <iframe id="ronu-frame" title="${escapeHtml(title)}" allow="fullscreen; autoplay; microphone"></iframe>
+  <noscript><p style="color:#fff;padding:16px">This course needs JavaScript.</p></noscript>
+  <script type="module">
+    import * as scormModule from './player/scorm.js';
+    import { startHostedPackage } from './player/hosted-launch.js';
+    const frame = document.getElementById('ronu-frame');
+    const bundledSrc = ${JSON.stringify(bundledSrc).replace(/</g, '\\u003c')};
+    startHostedPackage({ win: window, frame, bundledSrc, scormModule }).catch(() => {
+      frame.src = bundledSrc;
+    });
+  </script>
+</body>
+</html>
+`;
+}
+
+/** An https origin (http only on localhost), or a thrown error naming `what`. */
+function packageOrigin(value, what) {
+  try {
+    const raw = String(value ?? '').trim();
+    const url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`);
+    const local = url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]';
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && local)) throw new Error('scheme');
+    return url.origin;
+  } catch {
+    throw new Error(`${what} must be an https origin such as https://ronunest.com (http only on localhost); got "${value ?? ''}"`);
+  }
 }
 
 /** Title and identifier from a .ronu's manifest.json, with the fallbacks the CLI promises. */
@@ -140,7 +195,7 @@ export function describeRonu(manifestJson, { fileName = 'module.ronu', title = n
  * (https, or http on localhost for the mock); the key is a customer API key
  * from RonuNest; the module id is the one the file was exported from.
  */
-export function buildPackageConfig({ receiver, key, moduleId, name = PACKAGE_PLAYER_NAME }) {
+export function buildPackageConfig({ receiver, key, moduleId, name = PACKAGE_PLAYER_NAME, hosted = null }) {
   const k = typeof key === 'string' ? key.trim() : '';
   if (!k) throw new Error('a connected package needs a key (--key)');
   let origin;
@@ -154,7 +209,10 @@ export function buildPackageConfig({ receiver, key, moduleId, name = PACKAGE_PLA
   }
   const id = typeof moduleId === 'string' ? moduleId.trim() : '';
   if (!id) throw new Error('a connected package needs the module id from the file\'s manifest.json (module.id or module.versionId); this file has none, so a receiver could not tell which module to grant');
-  return `${JSON.stringify({ version: 0, receiver: origin, key: k, moduleId: id, name: typeof name === 'string' && name.trim() ? name.trim() : PACKAGE_PLAYER_NAME }, null, 2)}\n`;
+  const doc = { version: 0, receiver: origin, key: k, moduleId: id, name: typeof name === 'string' && name.trim() ? name.trim() : PACKAGE_PLAYER_NAME };
+  // A hosted package also names where the platform's own player is served.
+  if (hosted) doc.hosted = packageOrigin(hosted, 'the hosted player address');
+  return `${JSON.stringify(doc, null, 2)}\n`;
 }
 
 /**
@@ -164,7 +222,7 @@ export function buildPackageConfig({ receiver, key, moduleId, name = PACKAGE_PLA
  * @param {string} o.manifestJson          the .ronu's manifest.json text (or null)
  * @param {(relPath: string) => Uint8Array} o.readPlayerFile   reads a file under player/
  * @param {(name: string) => Uint8Array} [o.readXsd]           reads a schema file; omit to skip the XSDs
- * @param {{receiver: string, key: string, name?: string}|null} [o.connected]  make a connected package: ronu-package.json plus the machine launch
+ * @param {{receiver: string, key: string, name?: string, hosted?: string}|null} [o.connected]  make a connected package: ronu-package.json plus the machine launch; with `hosted`, the launcher tries the platform's own player first
  */
 export function buildPackageEntries({ ronuBytes, manifestJson, fileName = 'module.ronu', title = null, identifier = null, readPlayerFile, readXsd = null, connected = null }) {
   const info = describeRonu(manifestJson, { fileName, title, identifier });
@@ -172,10 +230,10 @@ export function buildPackageEntries({ ronuBytes, manifestJson, fileName = 'modul
   const enc = (s) => new TextEncoder().encode(s);
   for (const rel of PLAYER_FILES) entries[`player/${rel}`] = readPlayerFile(rel);
   entries[MODULE_FILE] = ronuBytes;
-  entries[LAUNCH_FILE] = enc(buildLaunchHtml({ title: info.title, machine: Boolean(connected) }));
-  if (connected) entries[PACKAGE_CONFIG_FILE] = enc(buildPackageConfig({ receiver: connected.receiver, key: connected.key, moduleId: info.moduleId, name: connected.name }));
+  entries[LAUNCH_FILE] = enc(buildLaunchHtml({ title: info.title, machine: Boolean(connected), hosted: Boolean(connected?.hosted) }));
+  if (connected) entries[PACKAGE_CONFIG_FILE] = enc(buildPackageConfig({ receiver: connected.receiver, key: connected.key, moduleId: info.moduleId, name: connected.name, hosted: connected.hosted ?? null }));
   if (readXsd) for (const x of XSD_FILES) entries[x] = readXsd(x);
   const files = Object.keys(entries);
   entries['imsmanifest.xml'] = enc(buildImsManifest({ identifier: info.identifier, title: info.title, files }));
-  return { entries, ...info, connected: Boolean(connected) };
+  return { entries, ...info, connected: Boolean(connected), hosted: Boolean(connected?.hosted) };
 }

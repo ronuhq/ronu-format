@@ -27,11 +27,12 @@ const fflate = require(join(PLAYER_DIR, 'vendor', 'fflate.js'));
 function usage(code) {
   console.error('usage: scorm-package.mjs <file.ronu> [--title "..."] [--out <zip>] [--identifier <id>]');
   console.error('       scorm-package.mjs <file.ronu> --receiver <origin> --key <package key> [--player-name "..."]  (a connected package)');
+  console.error('       scorm-package.mjs <file.ronu> --receiver <origin> --key <package key> --hosted <origin>  (a hosted package: the platform\'s own player first, the bundled one as back-up)');
   process.exit(code);
 }
 
 export function parseArgs(argv) {
-  const out = { file: null, title: null, out: null, identifier: null, receiver: null, key: null, connected: false, playerName: null };
+  const out = { file: null, title: null, out: null, identifier: null, receiver: null, key: null, connected: false, playerName: null, hosted: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--title') out.title = argv[++i] ?? null;
@@ -40,6 +41,7 @@ export function parseArgs(argv) {
     else if (a === '--receiver') out.receiver = argv[++i] ?? null;
     else if (a === '--key') out.key = argv[++i] ?? null;
     else if (a === '--player-name') out.playerName = argv[++i] ?? null;
+    else if (a === '--hosted') out.hosted = argv[++i] ?? null;
     else if (a === '--connected') out.connected = true;
     else if (a === '-h' || a === '--help') out.help = true;
     else if (a.startsWith('--')) throw new Error(`unknown option ${a}`);
@@ -64,13 +66,14 @@ export const CONNECTED_HELP = 'A connected package needs both --receiver <origin
 export function connectedOptions(args) {
   const receiver = typeof args.receiver === 'string' && args.receiver.trim() ? args.receiver.trim() : null;
   const key = typeof args.key === 'string' && args.key.trim() ? args.key.trim() : null;
-  if (!receiver && !key && !args.connected) return null;
+  const hosted = typeof args.hosted === 'string' && args.hosted.trim() ? args.hosted.trim() : null;
+  if (!receiver && !key && !args.connected && !hosted) return null;
   if (!receiver || !key) {
     const missing = !receiver && !key ? '--receiver and --key are missing.' : !receiver ? '--receiver is missing.' : '--key is missing.';
     throw new Error(`${CONNECTED_HELP} ${missing}`);
   }
   if (FULL_ACCESS_KEY.test(key)) throw new Error(FULL_ACCESS_KEY_HELP);
-  return { receiver, key, name: args.playerName ?? undefined };
+  return { receiver, key, name: args.playerName ?? undefined, ...(hosted ? { hosted } : {}) };
 }
 
 /** Read the .ronu's manifest.json without trusting the rest of the zip. */
@@ -137,6 +140,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   console.log(`  title: ${result.title}`);
   console.log(`  identifier: ${result.identifier}`);
   console.log(`  files: ${result.files.length} (imsmanifest.xml, launch.html, module.ronu, player/*${result.connected ? ', ronu-package.json' : ''}${result.xsd ? ', the four SCORM 1.2 XSDs' : ''})`);
+  if (connected?.hosted) console.log(`  hosted package: the player at ${connected.hosted} first, the bundled player as the back-up`);
   if (result.connected) console.log(`  connected package: receiver ${connected.receiver}, module ${result.moduleId}, key ending ${connected.key.slice(-4)} (self-contained without --receiver and --key)`);
   else console.log('  self-contained package (add --receiver <origin> --key <customer API key> for a connected one)');
 }

@@ -3,7 +3,7 @@
 // guarantee that a broken LMS never throws into the player.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { findApi, createScormSession, formatSessionTime, compactSuspendData, outcomeFor, statusFor, MAX_API_DEPTH } from '../scorm.js';
+import { findApi, createScormSession, formatSessionTime, compactSuspendData, outcomeFor, statusFor, MAX_API_DEPTH, hasReceiverMarkedQuestions, outcomeFromReceiver, lmsOutcome } from '../scorm.js';
 import { Engine } from '../engine.js';
 import { loadSample, fakeClock } from './helpers.mjs';
 
@@ -318,4 +318,34 @@ test('a whole run through the adapter: hello.ronu from LMSInitialize to LMSFinis
   assert.equal(names.at(-1), 'LMSFinish');
   assert.equal(names.at(-2), 'LMSCommit');
   assert.equal(s.errors.length, 0);
+});
+
+// A quiz of Choice questions played in the bundled player told the LMS
+// "failed, 0" for a learner the receiver passed with 50: this player cannot
+// mark a Choice (9.4), so its local outcome is not the learner's result.
+const QUIZ = [
+  { id: 'q1', type: 'multipleChoice', config: { choices: [{ id: 'a', text: '5 seconds' }, { id: 'b', text: '20 seconds', correct: true }] } },
+  { id: 'q2', type: 'multipleChoice', config: { choices: [{ id: 'a', text: 'Between residents' }], answerKeySeal: { $sealed: 'f785045a-309b-4010-88cc-ed2c1a1d9549', kinds: ['correct'] } } },
+];
+const LOCAL_FAIL = { result: { passed: false, score: null }, nodeScores: {} };
+
+test('hasReceiverMarkedQuestions: a key in plain text or sealed, top level or inside a scene; a poll or a matching is not one', () => {
+  assert.equal(hasReceiverMarkedQuestions(QUIZ), true);
+  assert.equal(hasReceiverMarkedQuestions([QUIZ[1]]), true, 'a sealed key counts');
+  assert.equal(hasReceiverMarkedQuestions([{ id: 't', type: 'textInput', config: { textAnswerKey: { mode: 'exact', answers: ['5'] } } }]), true);
+  assert.equal(hasReceiverMarkedQuestions([{ id: 's', type: 'scene', config: { hotspots: [{ id: 'h', interaction: { type: 'multipleChoice', config: { choices: [{ id: 'y', text: 'Lather', correct: true }] } } }] } }]), true);
+  assert.equal(hasReceiverMarkedQuestions([{ id: 'poll', type: 'multipleChoice', config: { choices: [{ id: 'y', text: 'Yes' }] } }, { id: 'm', type: 'matching', config: { matchingLeftItems: [{ id: 'l', correctRightId: 'r' }] } }]), false);
+  assert.equal(hasReceiverMarkedQuestions(new Map([['q1', QUIZ[0]]]).values()), true, 'takes the engine\'s node iterator');
+  assert.equal(hasReceiverMarkedQuestions(null), false);
+});
+
+test('lmsOutcome: the receiver\'s verdict when it answered; else completed with no score for a module only it can mark; else the local outcome', () => {
+  assert.deepEqual(lmsOutcome(LOCAL_FAIL, { source: 'receiver', sent: { passed: true, score: 50 } }, QUIZ), { passed: true, score: 50, source: 'receiver' });
+  assert.deepEqual(lmsOutcome(LOCAL_FAIL, { source: 'unreached' }, QUIZ), { passed: null, score: null, source: 'unmarked' }, 'never the made-up fail');
+  assert.deepEqual(lmsOutcome(LOCAL_FAIL, { source: 'local' }, QUIZ), { passed: null, score: null, source: 'unmarked' });
+  const matching = [{ id: 'm', type: 'matching', config: {} }];
+  assert.deepEqual(lmsOutcome({ result: { passed: true, score: 80 }, nodeScores: { m: 80 } }, { source: 'unreached' }, matching), { passed: true, score: 80, source: 'local' });
+  assert.deepEqual(outcomeFromReceiver({ passed: false, score: null }), { passed: false, score: 0 });
+  assert.deepEqual(outcomeFromReceiver({ passed: null, score: 73.4 }), { passed: null, score: 73 });
+  assert.equal(statusFor(lmsOutcome(LOCAL_FAIL, { source: 'unreached' }, QUIZ).passed), 'completed');
 });

@@ -396,7 +396,15 @@ treats both the same and branches on `errorCode`:
 On any failure the player shows one line ("Could not connect to RonuNest:
 <error>. Playing offline.") and continues as a self-contained package:
 conversations show their fallback card, and the end screen offers the popup
-connect as before. The LMS report never waits on the receiver.
+connect as before.
+
+**The LMS report in a connected launch.** A receiver marks questions the
+player cannot (a Choice has no grade in the format), so a connected launch
+sends the play-through first and reports the receiver's `passed` and `score`
+to the LMS. The player waits at most 20 seconds; after that, on a refused
+send, or when the page closes, the LMS still gets a report: the local
+outcome, or `completed` with no score when the module holds questions only
+a receiver marks. A launch that never connected reports the same way, at once.
 
 ### 7.4 What the player does while connected by key
 
